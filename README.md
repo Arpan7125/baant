@@ -46,7 +46,8 @@ You can set `BAANT_TRACKER` instead of typing the address each time. The firewal
 - **Every piece is checked** before it is saved. A peer that sends two damaged pieces is left alone for a while.
 - **The rarest piece goes first**, so that a file survives when its first owner leaves. You pass on what you have while you are still fetching the rest.
 - **Interrupted downloads go on** where they stopped. What is already on disk is checked again first.
-- **Announcements are signed** (Ed25519), so nobody can change or remove somebody else's entry. The tracker lists the address a message came from, not one the sender claims.
+- **Fetching shares one file.** `baant get` passes on only the file it is fetching. Everything else in the folder stays private. `baant share` offers the whole folder.
+- **Announcements are signed** (Ed25519), so nobody can change or remove somebody else's entry while the tracker runs. The tracker lists the address a message came from, not one the sender claims.
 - **File names from others** are cleaned, so that a name cannot point outside your folder, and nothing of yours is replaced.
 
 It is written in Go with the standard library only.
@@ -57,6 +58,10 @@ It is written in Go with the standard library only.
 - If the tracker stops, running downloads go on with the peers they know, but nobody can find new ones.
 - Transfers are not encrypted, and everyone who reaches the tracker can see and fetch everything that is shared. Share only what you may give away.
 - The ID proves that a file is complete and unchanged. It does not prove that the file is harmless or what its name says.
+- Messages to the tracker are signed but not encrypted. Someone who listens on the network and waits for the tracker to restart could repeat a recent one and appear under another name for a few minutes. Files stay safe, because every piece is checked.
+- The clocks of all computers must be right to within ten minutes.
+- A 4 MB piece has to arrive within a minute, so large files need a connection of about 0.6 Mbit/s or more.
+- Downloads that you give up leave a `.part` file in the hidden `.baant` folder. Delete it to get the space back.
 - Only files directly in the folder are shared, up to 500 of them and 16 GB each. Hidden files and subfolders are left out.
 
 ## Tests

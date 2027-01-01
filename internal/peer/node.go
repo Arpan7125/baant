@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,11 +24,14 @@ import (
 	"github.com/Arpan7125/baant/internal/tracker"
 )
 
-// hidden is the folder for the key and for unfinished downloads.
+// hidden is the folder for unfinished downloads.
 const hidden = ".baant"
 
 // uploads is how many pieces are sent at the same time.
-const uploads = 8
+const uploads = 32
+
+// uploadsEach is the limit for one address, so that one computer cannot keep the others waiting.
+const uploadsEach = 4
 
 // Event tells what happened while fetching a file.
 type Event struct {
@@ -43,8 +48,10 @@ type Config struct {
 	Tracker *tracker.Client
 	HTTP    *http.Client
 	// Poll is how often a download looks for new peers and pieces.
-	Poll    time.Duration
-	OnEvent func(Event)
+	Poll time.Duration
+	// OnlyFetched leaves everything else in the folder alone: nothing but fetched files is shared.
+	OnlyFetched bool
+	OnEvent     func(Event)
 }
 
 type file struct {
@@ -73,15 +80,15 @@ func NewHTTP() *http.Client {
 
 type Node struct {
 	Config
-	key    ed25519.PrivateKey
-	ID     string
-	slots  chan struct{}
-	scan   sync.Mutex // one scan or finished download at a time
-	mu     sync.Mutex
-	files  map[pieces.Hash]*file
-	known  map[string]*file // files in the folder by path, so that unchanged ones are not hashed again
-	last   time.Time
-	wanted chan struct{}
+	key     ed25519.PrivateKey
+	ID      string
+	scan    sync.Mutex // one scan at a time
+	mu      sync.Mutex
+	sending map[string]int // uploads by address
+	files   map[pieces.Hash]*file
+	known   map[string]*file // files in the folder by path, so that unchanged ones are not hashed again
+	last    time.Time
+	wanted  chan struct{}
 }
 
 func New(c Config) (*Node, error) {
@@ -94,55 +101,57 @@ func New(c Config) (*Node, error) {
 	if err := os.MkdirAll(filepath.Join(c.Dir, hidden), 0o700); err != nil {
 		return nil, err
 	}
-	key, err := loadKey(filepath.Join(c.Dir, hidden, "key"))
+	// A new key for every run: two programs on one folder, or on two copies of it, must not pass for one peer.
+	public, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err
 	}
 	return &Node{
-		Config: c, key: key, ID: hex.EncodeToString(key.Public().(ed25519.PublicKey)),
-		slots: make(chan struct{}, uploads), files: map[pieces.Hash]*file{}, known: map[string]*file{},
-		wanted: make(chan struct{}, 1),
+		Config: c, key: key, ID: hex.EncodeToString(public),
+		sending: map[string]int{}, files: map[pieces.Hash]*file{}, known: map[string]*file{}, wanted: make(chan struct{}, 1),
 	}, nil
 }
 
-func loadKey(path string) (ed25519.PrivateKey, error) {
-	seed, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		seed = make([]byte, ed25519.SeedSize)
-		_, _ = rand.Read(seed) // never fails
-		err = os.WriteFile(path, seed, 0o600)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if len(seed) != ed25519.SeedSize {
-		return nil, fmt.Errorf("%s is damaged: delete it to get a new identity", path)
-	}
-	return ed25519.NewKeyFromSeed(seed), nil
-}
-
 // Scan looks for new, changed and deleted files in the folder. Subfolders, links and hidden files are not shared.
-// A file that cannot be read is skipped and reported in the error, the others are still shared.
-func (n *Node) Scan() error {
+// Every file is shared as soon as it is hashed. One that cannot be read is skipped and reported in the error.
+func (n *Node) Scan(ctx context.Context) error {
 	n.scan.Lock()
 	defer n.scan.Unlock()
 	entries, err := os.ReadDir(n.Dir)
 	if err != nil {
 		return err
 	}
+	n.mu.Lock()
+	known := maps.Clone(n.known)
+	n.mu.Unlock()
+	gone := false
+	for path, f := range known {
+		if info, err := os.Lstat(path); err != nil || !f.matches(info) {
+			n.mu.Lock()
+			delete(n.known, path)
+			n.index()
+			n.mu.Unlock()
+			delete(known, path)
+			gone = true
+		}
+	}
+	if gone {
+		n.soon()
+	}
 	var problems []error
-	now := map[string]*file{}
 	for _, entry := range entries {
 		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() || strings.HasPrefix(entry.Name(), ".") || info.Size() == 0 {
+		if err != nil || !info.Mode().IsRegular() || strings.HasPrefix(entry.Name(), ".") || isHidden(info) || info.Size() == 0 {
 			continue
 		}
 		path := filepath.Join(n.Dir, entry.Name())
-		if old := n.known[path]; old != nil && old.list.Size == info.Size() && old.modified.Equal(info.ModTime()) {
-			now[path] = old
+		if known[path] != nil {
 			continue
 		}
-		list, err := hashFile(path, info.Size())
+		list, err := hashFile(ctx, path, info.Size())
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", entry.Name(), err))
 			continue
@@ -151,44 +160,79 @@ func (n *Node) Scan() error {
 		for i := range f.have {
 			f.have[i] = true
 		}
-		now[path] = f
+		n.mu.Lock()
+		if n.known[path] == nil { // it may have been fetched into this place meanwhile
+			n.known[path] = f
+			n.index()
+		}
+		n.mu.Unlock()
+		n.soon()
 	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
+	return errors.Join(problems...)
+}
+
+func (f *file) matches(info os.FileInfo) bool {
+	return info.Mode().IsRegular() && f.list.Size == info.Size() && f.modified.Equal(info.ModTime())
+}
+
+// index rebuilds the list of files from the folder's content. n.mu must be held.
+func (n *Node) index() {
 	for id, f := range n.files {
 		if !f.arriving {
 			delete(n.files, id)
 		}
 	}
-	for _, f := range now {
+	for _, f := range n.known {
 		if id := f.list.ID(); n.files[id] == nil {
 			n.files[id] = f
 		}
 	}
-	n.known = now
-	return errors.Join(problems...)
 }
 
-func hashFile(path string, size int64) (*pieces.List, error) {
+// stoppable ends reading when the context ends.
+type stoppable struct {
+	io.Reader
+	ctx context.Context
+}
+
+func (s stoppable) Read(p []byte) (int, error) {
+	if err := s.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return s.Reader.Read(p)
+}
+
+func hashFile(ctx context.Context, path string, size int64) (*pieces.List, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	return pieces.New(f, size)
+	return pieces.New(stoppable{f, ctx}, size)
 }
 
 // Run keeps the tracker up to date until the context ends, and then says goodbye.
+// Scanning runs beside it, because a big file takes longer to hash than the tracker waits for a sign of life.
 func (n *Node) Run(ctx context.Context, every time.Duration, problem func(error)) {
+	var scanning sync.WaitGroup
+	defer scanning.Wait()
+	if !n.OnlyFetched {
+		scanning.Go(func() {
+			for ctx.Err() == nil {
+				if err := n.Scan(ctx); err != nil && ctx.Err() == nil {
+					problem(err)
+				}
+				_ = sleep(ctx, every)
+			}
+		})
+	}
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
-		if err := n.Scan(); err != nil {
-			problem(err)
-		}
 		if err := n.announce(ctx, false); err != nil && ctx.Err() == nil {
 			problem(err)
 		}
+		_ = sleep(ctx, n.Poll/2) // many new files at once need only a few announcements
 		select {
 		case <-ctx.Done():
 			goodbye, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -212,14 +256,18 @@ func (n *Node) announce(ctx context.Context, leave bool) error {
 	n.last = a.Time
 	if !leave {
 		for id, f := range n.files {
-			a.Files = append(a.Files, tracker.Entry{ID: id, Name: f.name, Size: f.list.Size, Complete: f.missing == 0})
+			a.Files = append(a.Files, tracker.Entry{ID: id, Name: SafeName(f.name), Size: f.list.Size, Complete: f.missing == 0})
 		}
 	}
 	n.mu.Unlock()
-	sort.Slice(a.Files, func(i, j int) bool { return a.Files[i].Name < a.Files[j].Name })
-	if extra := len(a.Files) - tracker.MaxFiles; extra > 0 {
-		a.Files = a.Files[:tracker.MaxFiles]
-	}
+	// If there are too many, the ones on their way matter most.
+	sort.Slice(a.Files, func(i, j int) bool {
+		if a.Files[i].Complete != a.Files[j].Complete {
+			return !a.Files[i].Complete
+		}
+		return a.Files[i].Name < a.Files[j].Name
+	})
+	a.Files = a.Files[:min(len(a.Files), tracker.MaxFiles)]
 	return n.Tracker.Announce(ctx, n.key, a)
 }
 
@@ -292,6 +340,28 @@ func (n *Node) piece(f *file, i int) ([]byte, bool) {
 	return data, f.list.Check(i, data)
 }
 
+func (n *Node) admit(host string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	all := 0
+	for _, count := range n.sending {
+		all += count
+	}
+	if all >= uploads || n.sending[host] >= uploadsEach {
+		return false
+	}
+	n.sending[host]++
+	return true
+}
+
+func (n *Node) release(host string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.sending[host]--; n.sending[host] == 0 {
+		delete(n.sending, host)
+	}
+}
+
 // Handler is what other peers can ask for.
 func (n *Node) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -332,13 +402,14 @@ func (n *Node) Handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		select {
-		case n.slots <- struct{}{}:
-			defer func() { <-n.slots }()
-		default:
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if !n.admit(host) {
 			http.Error(w, "busy", http.StatusServiceUnavailable)
 			return
 		}
+		defer n.release(host)
+		// The other side waits no longer than this either. Not every writer has a deadline, and that is fine.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pieceTime))
 		data, ok := n.piece(f, i)
 		if !ok {
 			http.NotFound(w, r)

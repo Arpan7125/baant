@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,6 +19,11 @@ import (
 
 const (
 	maxSources = 30
+	// maxPerHost keeps one computer with many identities from taking all the places.
+	maxPerHost = 4
+	// A peer that was of no use for this many polls makes room for another one, if somebody is waiting for the place.
+	uselessPolls = 10
+	pieceTime    = time.Minute
 	// A peer that sent this many damaged pieces is left alone for a while.
 	maxDamaged = 2
 	banPolls   = 60
@@ -27,6 +33,7 @@ var (
 	ErrFetching = errors.New("this file is already being fetched")
 	errDamaged  = errors.New("the piece is damaged")
 	errMissing  = errors.New("the peer does not have this")
+	errBusy     = errors.New("the peer is busy")
 )
 
 func (n *Node) get(ctx context.Context, peer tracker.Peer, path string, limit int, timeout time.Duration) ([]byte, error) {
@@ -44,6 +51,9 @@ func (n *Node) get(ctx context.Context, peer tracker.Peer, path string, limit in
 	if response.StatusCode == http.StatusNotFound {
 		return nil, errMissing
 	}
+	if response.StatusCode == http.StatusServiceUnavailable {
+		return nil, errBusy
+	}
 	if response.StatusCode != http.StatusOK {
 		return nil, errors.New(response.Status)
 	}
@@ -52,9 +62,11 @@ func (n *Node) get(ctx context.Context, peer tracker.Peer, path string, limit in
 }
 
 type source struct {
-	peer   tracker.Peer
-	have   []bool
-	cancel context.CancelFunc
+	peer    tracker.Peer
+	have    []bool
+	useful  time.Time // when it last gave us something
+	failing bool
+	cancel  context.CancelFunc
 }
 
 type download struct {
@@ -75,20 +87,21 @@ type download struct {
 // Fetch gets a file from everyone who has it or parts of it, and returns where it was saved.
 // It waits while nobody is there, until the context ends. What has arrived is kept and used the next time.
 func (n *Node) Fetch(ctx context.Context, id pieces.Hash, name string) (string, error) {
-	n.mu.Lock()
-	if f := n.files[id]; f != nil {
-		defer n.mu.Unlock()
-		if f.arriving {
-			return "", ErrFetching
-		}
-		return f.path, nil
+	if path, err := n.held(id); path != "" || err != nil {
+		return path, err
 	}
-	n.mu.Unlock()
-
 	list, err := n.findList(ctx, id)
 	if err != nil {
 		return "", err
 	}
+	if path := n.alreadyThere(ctx, id, list.Size, SafeName(name)); path != "" {
+		return path, nil
+	}
+	lock, err := lockFile(filepath.Join(n.Dir, hidden, id.String()+".lock"))
+	if err != nil {
+		return "", fmt.Errorf("another program is fetching this file into the same folder: %w", err)
+	}
+	defer lock.Close() // the empty file stays: deleting it could let two programs in at once
 	d := &download{
 		n: n, id: id, done: make(chan struct{}), failed: make(chan error, 1),
 		sources: map[string]*source{}, asked: map[int]time.Time{}, banned: map[string]time.Time{},
@@ -100,7 +113,7 @@ func (n *Node) Fetch(ctx context.Context, id pieces.Hash, name string) (string, 
 	n.mu.Lock()
 	if n.files[id] != nil {
 		n.mu.Unlock()
-		return "", ErrFetching
+		return n.held(id)
 	}
 	n.files[id] = d.f
 	n.mu.Unlock()
@@ -114,12 +127,50 @@ func (n *Node) Fetch(ctx context.Context, id pieces.Hash, name string) (string, 
 	return path, err
 }
 
+// held returns where a file is that the node already has.
+func (n *Node) held(id pieces.Hash) (string, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	f := n.files[id]
+	if f == nil {
+		return "", nil
+	}
+	if f.arriving {
+		return "", ErrFetching
+	}
+	if info, err := os.Lstat(f.path); err != nil || !f.matches(info) {
+		delete(n.known, f.path)
+		n.index()
+		return "", nil
+	}
+	return f.path, nil
+}
+
+// alreadyThere looks for the file under the names it would be saved as. The folder may not have been scanned.
+func (n *Node) alreadyThere(ctx context.Context, id pieces.Hash, size int64, name string) string {
+	for i := 0; ; i++ {
+		path := filepath.Join(n.Dir, numbered(name, i))
+		info, err := os.Lstat(path)
+		if err != nil {
+			return ""
+		}
+		if !info.Mode().IsRegular() || info.Size() != size {
+			continue
+		}
+		if list, err := hashFile(ctx, path, size); err == nil && list.ID() == id {
+			return path
+		}
+	}
+}
+
 func (n *Node) findList(ctx context.Context, id pieces.Hash) (*pieces.List, error) {
+	reached := false
 	for {
 		peers, err := n.Tracker.Peers(ctx, id)
-		if err != nil && ctx.Err() == nil {
-			return nil, err
+		if err != nil && ctx.Err() == nil && !reached {
+			return nil, err // probably a wrong address; later errors are worth waiting for
 		}
+		reached = true
 		rand.Shuffle(len(peers), func(i, j int) { peers[i], peers[j] = peers[j], peers[i] })
 		for _, peer := range peers[:min(len(peers), maxSources)] {
 			if peer.Key == n.ID {
@@ -156,7 +207,8 @@ func (d *download) run(ctx context.Context) (string, error) {
 	}
 	defer disk.Close() // closing twice is harmless
 	d.disk = disk
-	if err := d.resume(); err != nil {
+	sparse(disk)
+	if err := d.resume(ctx); err != nil {
 		return "", err
 	}
 	n.OnEvent(Event{Kind: "start", File: d.id})
@@ -190,7 +242,7 @@ func (d *download) run(ctx context.Context) (string, error) {
 }
 
 // resume checks what an earlier, interrupted download left behind.
-func (d *download) resume() error {
+func (d *download) resume(ctx context.Context) error {
 	info, err := d.disk.Stat()
 	if err != nil {
 		return err
@@ -200,6 +252,9 @@ func (d *download) resume() error {
 	}
 	buffer := make([]byte, d.f.list.PieceSize)
 	for i := range d.f.have {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		data := buffer[:d.f.list.Len(i)]
 		if _, err := d.disk.ReadAt(data, d.f.list.Offset(i)); err != nil {
 			return err
@@ -229,21 +284,52 @@ func (d *download) refresh(ctx context.Context) {
 		listed[peer.Key] = peer.Address
 	}
 	for key, s := range d.sources {
-		if listed[key] != s.peer.Address {
+		// A restarted tracker knows nobody for a while. That is no reason to let go of a peer that works.
+		if address, known := listed[key]; address != s.peer.Address && (known || s.failing) {
 			s.cancel()
 			delete(d.sources, key)
 		}
 	}
 	rand.Shuffle(len(peers), func(i, j int) { peers[i], peers[j] = peers[j], peers[i] })
 	for _, peer := range peers {
-		if peer.Key == d.n.ID || d.sources[peer.Key] != nil || time.Now().Before(d.banned[peer.Key]) || len(d.sources) >= maxSources {
+		if peer.Key == d.n.ID || d.sources[peer.Key] != nil || time.Now().Before(d.banned[peer.Key]) || len(d.sources) >= maxSources || d.fromHost(peer) >= maxPerHost {
 			continue
 		}
 		own, stop := context.WithCancel(ctx)
-		s := &source{peer: peer, cancel: stop}
+		s := &source{peer: peer, useful: time.Now(), cancel: stop}
 		d.sources[peer.Key] = s
 		d.workers.Go(func() { d.work(own, s) })
 	}
+}
+
+// fromHost counts the sources on the same computer. d.mu must be held.
+func (d *download) fromHost(peer tracker.Peer) (count int) {
+	host, _, _ := net.SplitHostPort(peer.Address)
+	for _, s := range d.sources {
+		if other, _, _ := net.SplitHostPort(s.peer.Address); other == host {
+			count++
+		}
+	}
+	return count
+}
+
+// drop lets go of a peer and does not ask it again for some time.
+func (d *download) drop(s *source, polls time.Duration) {
+	d.banned[s.peer.Key] = time.Now().Add(polls * d.n.Poll)
+	if d.sources[s.peer.Key] == s {
+		delete(d.sources, s.peer.Key)
+	}
+}
+
+// makeRoom gives up a peer that was of no use lately, but only if another one could take its place.
+func (d *download) makeRoom(s *source) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if time.Since(s.useful) < uselessPolls*d.n.Poll || (len(d.sources) < maxSources && d.fromHost(s.peer) < maxPerHost) {
+		return false
+	}
+	d.drop(s, 2*uselessPolls)
+	return true
 }
 
 // work asks one peer for one piece after the other.
@@ -251,7 +337,7 @@ func (d *download) work(ctx context.Context, s *source) {
 	defer s.cancel()
 	var checked time.Time
 	failures, damaged := 0, 0
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && !d.makeRoom(s) {
 		err := error(nil)
 		if time.Since(checked) >= d.n.Poll {
 			err = d.ask(ctx, s)
@@ -268,16 +354,18 @@ func (d *download) work(ctx context.Context, s *source) {
 		switch {
 		case err == nil:
 			failures = 0
+			d.mu.Lock()
+			s.useful, s.failing = time.Now(), false
+			d.mu.Unlock()
 		case ctx.Err() != nil:
 			return
+		case errors.Is(err, errBusy):
+			_ = sleep(ctx, d.n.Poll/4+rand.N(d.n.Poll/2))
 		case errors.Is(err, errDamaged):
 			d.n.OnEvent(Event{Kind: "damaged", File: d.id, Piece: piece, From: s.peer})
 			if damaged++; damaged >= maxDamaged {
 				d.mu.Lock()
-				d.banned[s.peer.Key] = time.Now().Add(banPolls * d.n.Poll)
-				if d.sources[s.peer.Key] == s {
-					delete(d.sources, s.peer.Key)
-				}
+				d.drop(s, banPolls)
 				d.mu.Unlock()
 				return
 			}
@@ -286,6 +374,9 @@ func (d *download) work(ctx context.Context, s *source) {
 				d.n.OnEvent(Event{Kind: "unreachable", File: d.id, Piece: piece, From: s.peer})
 			}
 			failures++
+			d.mu.Lock()
+			s.failing = true
+			d.mu.Unlock()
 			checked = time.Time{}
 			_ = sleep(ctx, min(d.n.Poll<<min(failures-1, 5), 30*time.Second))
 		}
@@ -363,7 +454,7 @@ func (d *download) fetch(ctx context.Context, s *source, i int) error {
 		d.mu.Unlock()
 	}()
 	size := d.f.list.Len(i)
-	data, err := d.n.get(ctx, s.peer, fmt.Sprintf("/files/%s/pieces/%d", d.id, i), size, time.Minute)
+	data, err := d.n.get(ctx, s.peer, fmt.Sprintf("/files/%s/pieces/%d", d.id, i), size, pieceTime)
 	if err != nil {
 		return err
 	}
@@ -398,8 +489,6 @@ func (d *download) fetch(ctx context.Context, s *source, i int) error {
 // finish moves the complete file into the folder, without replacing anything that is there.
 func (d *download) finish() (string, error) {
 	n := d.n
-	n.scan.Lock()
-	defer n.scan.Unlock()
 	d.f.mu.Lock()
 	defer d.f.mu.Unlock()
 	if err := errors.Join(d.disk.Sync(), d.disk.Close()); err != nil {

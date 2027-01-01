@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,7 +26,7 @@ const usage = `Baant shares files between computers on the same network.
   baant tracker                                   keep the list of who has what (one computer does this)
   baant share  -tracker http://ADDRESS:7070       share the files in this folder
   baant search -tracker http://ADDRESS:7070 WORDS find files
-  baant get    -tracker http://ADDRESS:7070 ID    fetch a file, and share it while fetching
+  baant get    -tracker http://ADDRESS:7070 ID    fetch a file, and share only that file while fetching
 
 Add -h to a command to see its options.
 `
@@ -36,6 +38,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	context.AfterFunc(ctx, stop) // a second Ctrl+C ends the program at once
 	var err error
 	switch args := os.Args[2:]; os.Args[1] {
 	case "tracker":
@@ -51,7 +54,11 @@ func main() {
 	default:
 		err = fmt.Errorf("there is no command %q; try: baant help", os.Args[1])
 	}
-	if err != nil && !errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.Canceled) {
+		fmt.Fprintln(os.Stderr, "\nStopped. Nothing is lost: the same command goes on from here.")
+		os.Exit(130)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "baant:", err)
 		os.Exit(1)
 	}
@@ -78,10 +85,18 @@ func runTracker(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	fmt.Println("The tracker is running. Others on this network can use one of these:")
-	for _, ip := range addresses() {
-		fmt.Printf("  -tracker http://%s\n", net.JoinHostPort(ip, fmt.Sprint(port)))
+	at := listener.Addr().(*net.TCPAddr)
+	others := addresses()
+	if !at.IP.IsUnspecified() {
+		others = []string{at.IP.String()}
+	}
+	if at.IP.IsLoopback() || len(others) == 0 {
+		fmt.Printf("The tracker is running, for programs on this computer only:\n  -tracker http://%s\n", net.JoinHostPort("127.0.0.1", fmt.Sprint(at.Port)))
+		return serve(ctx, listener, tracker.New().Handler())
+	}
+	fmt.Println("The tracker is running. Everyone on this network can use:")
+	for _, ip := range others {
+		fmt.Printf("  -tracker http://%s\n", net.JoinHostPort(ip, fmt.Sprint(at.Port)))
 	}
 	return serve(ctx, listener, tracker.New().Handler())
 }
@@ -93,7 +108,7 @@ func addresses() (found []string) {
 			found = append(found, n.IP.String())
 		}
 	}
-	return append(found, "127.0.0.1")
+	return found
 }
 
 func client(address string) (*tracker.Client, error) {
@@ -114,7 +129,7 @@ func client(address string) (*tracker.Client, error) {
 
 // start opens the port and keeps the node running. The returned function says goodbye to the tracker and waits for it.
 // check looks at the arguments before anything is written to the folder.
-func start(ctx context.Context, flags *flag.FlagSet, args []string, onEvent func(peer.Event), check func() error) (*peer.Node, func(), error) {
+func start(ctx context.Context, flags *flag.FlagSet, args []string, onlyFetched bool, onEvent func(peer.Event), check func() error) (*peer.Node, func(), error) {
 	address := flags.String("tracker", os.Getenv("BAANT_TRACKER"), "address of the tracker, or set BAANT_TRACKER")
 	folder := flags.String("dir", ".", "folder to share and to save files in")
 	listen := flags.String("listen", ":0", "address and port for other peers; 0 picks a free port")
@@ -128,6 +143,10 @@ func start(ctx context.Context, flags *flag.FlagSet, args []string, onEvent func
 	if err != nil {
 		return nil, nil, err
 	}
+	for len(*name) > 60 { // the tracker takes no longer ones
+		r := []rune(*name)
+		*name = string(r[:len(r)-1])
+	}
 	if info, err := os.Stat(*folder); err != nil || !info.IsDir() {
 		return nil, nil, fmt.Errorf("there is no folder %q", *folder)
 	}
@@ -137,7 +156,7 @@ func start(ctx context.Context, flags *flag.FlagSet, args []string, onEvent func
 	}
 	node, err := peer.New(peer.Config{
 		Name: *name, Dir: *folder, Port: listener.Addr().(*net.TCPAddr).Port,
-		Tracker: trackerClient, HTTP: peer.NewHTTP(), OnEvent: onEvent,
+		Tracker: trackerClient, HTTP: peer.NewHTTP(), OnEvent: onEvent, OnlyFetched: onlyFetched,
 	})
 	if err != nil {
 		listener.Close()
@@ -159,7 +178,7 @@ func start(ctx context.Context, flags *flag.FlagSet, args []string, onEvent func
 
 func runShare(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("share", flag.ExitOnError)
-	node, stop, err := start(ctx, flags, args, nil, func() error {
+	node, stop, err := start(ctx, flags, args, false, nil, func() error {
 		if flags.NArg() > 0 {
 			return fmt.Errorf("share does not know what to do with %q; use -dir to choose a folder", flags.Arg(0))
 		}
@@ -169,12 +188,22 @@ func runShare(ctx context.Context, args []string) error {
 		return err
 	}
 	defer stop()
-	fmt.Printf("Sharing %s as %s. Everyone who can reach the tracker can fetch these files. Press Ctrl+C to stop.\n", node.Dir, node.Name)
+	folder, err := filepath.Abs(node.Dir)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Sharing %s as %s. Everyone who can reach the tracker can fetch these files. Press Ctrl+C to stop.\n", folder, node.Name)
 	shown := map[pieces.Hash]bool{}
 	for {
 		for _, f := range node.Files() {
 			if !shown[f.ID] {
 				shown[f.ID] = true
+				if len(shown) == tracker.MaxFiles+1 {
+					fmt.Printf("There are more than %d files. Only the first %d by name are shared.\n", tracker.MaxFiles, tracker.MaxFiles)
+				}
+				if len(shown) > tracker.MaxFiles {
+					continue
+				}
 				fmt.Printf("  %s  %s  %s\n", f.ID, size(f.Size), f.Name)
 			}
 		}
@@ -190,23 +219,28 @@ func runSearch(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("search", flag.ExitOnError)
 	address := flags.String("tracker", os.Getenv("BAANT_TRACKER"), "address of the tracker, or set BAANT_TRACKER")
 	_ = flags.Parse(args)
+	for _, word := range flags.Args() {
+		if strings.HasPrefix(word, "-") {
+			return fmt.Errorf("put %s before the words to search for", word)
+		}
+	}
 	c, err := client(*address)
 	if err != nil {
 		return err
 	}
-	words := ""
-	for _, word := range flags.Args() {
-		words += word + " "
-	}
-	results, err := c.Search(ctx, words)
+	found, err := c.Search(ctx, strings.Join(flags.Args(), " "))
 	if err != nil {
 		return err
 	}
+	results := found.Results
 	if len(results) == 0 {
 		fmt.Println("Nobody is sharing a file like that right now.")
 	}
 	for _, r := range results {
 		fmt.Printf("%s  %s  %s  (%d complete, %d partly)\n", r.ID, size(r.Size), plain(r.Name), r.Complete, r.Partial)
+	}
+	if more := found.Total - len(results); more > 0 {
+		fmt.Printf("%d more are not shown. Add a word to narrow it down.\n", more)
 	}
 	return nil
 }
@@ -215,7 +249,7 @@ func runGet(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("get", flag.ExitOnError)
 	stay := flags.Bool("stay", false, "keep sharing after the file has arrived")
 	var id pieces.Hash
-	node, stop, err := start(ctx, flags, args, func(e peer.Event) {
+	node, stop, err := start(ctx, flags, args, true, func(e peer.Event) {
 		switch e.Kind {
 		case "damaged":
 			fmt.Printf("\n%s sent a damaged piece. It was thrown away.\n", plain(e.From.Name))
@@ -234,18 +268,15 @@ func runGet(ctx context.Context, args []string) error {
 	}
 	defer stop()
 	name := id.String()[:12]
-	results, err := node.Tracker.Search(ctx, "")
+	known, err := node.Tracker.File(ctx, id)
 	if err != nil {
 		return err
 	}
-	known := false
-	for _, r := range results {
-		if r.ID == id {
-			name, known = r.Name, true
-		}
-	}
-	if !known {
-		fmt.Println("Nobody is sharing this file right now. Waiting for someone.")
+	if known != nil {
+		name = known.Name
+		fmt.Printf("Fetching %s. While it arrives, others can fetch it from you. Nothing else in the folder is shared.\n", plain(name))
+	} else {
+		fmt.Println("Nobody is sharing this file right now. Waiting for someone. Press Ctrl+C to stop.")
 	}
 	type result struct {
 		path string
@@ -277,7 +308,7 @@ func runGet(ctx context.Context, args []string) error {
 							have++
 						}
 					}
-					fmt.Printf("\r%d of %d pieces ", have, len(f.Have))
+					fmt.Printf("\r%d of %d pieces, %s in all ", have, len(f.Have), size(f.Size))
 				}
 			}
 		}

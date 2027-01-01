@@ -11,6 +11,9 @@ import (
 // SafeName turns a name that came from a stranger into one that stays inside the folder on every system.
 func SafeName(name string) string {
 	name = strings.Map(func(r rune) rune {
+		if r == 0x200c || r == 0x200d { // joiners that Hindi and other scripts need
+			return r
+		}
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == utf8.RuneError || strings.ContainsRune(`/\:*?"<>|`, r) {
 			return '_'
 		}

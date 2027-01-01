@@ -59,16 +59,28 @@ func (s *student) saw(kind string) (n int) {
 	return n
 }
 
+// status remembers how a request was answered.
+type status struct {
+	http.ResponseWriter
+	code int
+}
+
+func (s *status) WriteHeader(code int) { s.code = code; s.ResponseWriter.WriteHeader(code) }
+
 // join starts a peer. wrap can change how it answers.
 func (w *world) join(name, dir string, wrap func(http.Handler) http.Handler) *student {
 	w.Helper()
+	return w.joinAs(Config{Name: name, Dir: dir}, wrap)
+}
+
+func (w *world) joinAs(c Config, wrap func(http.Handler) http.Handler) *student {
+	w.Helper()
 	s := &student{}
 	s.server = httptest.NewUnstartedServer(nil)
-	node, err := New(Config{
-		Name: name, Dir: dir, Port: s.server.Listener.Addr().(*net.TCPAddr).Port, Poll: 30 * time.Millisecond,
-		Tracker: &tracker.Client{URL: w.tracker, HTTP: NewHTTP()}, HTTP: NewHTTP(),
-		OnEvent: func(e Event) { s.mu.Lock(); s.events = append(s.events, e); s.mu.Unlock() },
-	})
+	c.Port, c.Poll = s.server.Listener.Addr().(*net.TCPAddr).Port, 30*time.Millisecond
+	c.Tracker, c.HTTP = &tracker.Client{URL: w.tracker, HTTP: NewHTTP()}, NewHTTP()
+	c.OnEvent = func(e Event) { s.mu.Lock(); s.events = append(s.events, e); s.mu.Unlock() }
+	node, err := New(c)
 	if err != nil {
 		w.Fatal(err)
 	}
@@ -78,10 +90,11 @@ func (w *world) join(name, dir string, wrap func(http.Handler) http.Handler) *st
 		handler = wrap(handler)
 	}
 	s.server.Config.Handler = http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/pieces/") {
+		counted := &status{rw, http.StatusOK}
+		handler.ServeHTTP(counted, r)
+		if strings.Contains(r.URL.Path, "/pieces/") && counted.code == http.StatusOK {
 			s.sent.Add(1)
 		}
-		handler.ServeHTTP(rw, r)
 	})
 	s.server.Start()
 	ctx, cancel := context.WithCancel(w.ctx)
@@ -209,8 +222,9 @@ func TestOnlyDamagedPiecesNeverMakeAFile(t *testing.T) {
 	if _, err := me.Fetch(ctx, idOf(data), "a"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
-	if left, _ := filepath.Glob(filepath.Join(me.Dir, "*")); len(left) != 0 && filepath.Base(left[0]) != hidden {
-		t.Error(left)
+	left, err := os.ReadDir(me.Dir)
+	if err != nil || len(left) != 1 || left[0].Name() != hidden {
+		t.Error(left, err)
 	}
 }
 
@@ -250,8 +264,8 @@ func TestAnInterruptedDownloadGoesOn(t *testing.T) {
 	got := first.saw("piece")
 	first.stop()
 	second := w.join("Me", dir, nil)
-	if second.ID != first.ID {
-		t.Error("the identity changed")
+	if second.ID == first.ID {
+		t.Error("two runs pass for one peer")
 	}
 	w.fetch(second, idOf(data), "a", data)
 	if n := second.saw("piece"); n != 20-got {
@@ -316,7 +330,7 @@ func TestScanFollowsTheFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	count := func() int {
-		if err := node.Scan(); err != nil {
+		if err := node.Scan(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		return len(node.Files())
@@ -338,7 +352,7 @@ func TestWhatPeersCanAskFor(t *testing.T) {
 	data := random(2 * pieces.MinSize)
 	dir := (&world{T: t}).folder(map[string][]byte{"a": data})
 	node, _ := New(Config{Dir: dir})
-	if err := node.Scan(); err != nil {
+	if err := node.Scan(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	ask := func(path string) *httptest.ResponseRecorder {
@@ -397,6 +411,7 @@ func TestSafeName(t *testing.T) {
 		"a\x00\n.txt":        "a__.txt",
 		"photo\u202Egpj.exe": "photo_gpj.exe",
 		"stream.txt:evil":    "stream.txt_evil",
+		"क्\u200dष.pdf":      "क्\u200dष.pdf",
 	} {
 		if got := SafeName(name); got != want {
 			t.Errorf("%q became %q, not %q", name, got, want)
