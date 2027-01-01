@@ -74,11 +74,12 @@ func (l link) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err := wait(r.Context(), to.delay); err != nil {
 		return nil, err
 	}
-	if !l.online(to) || !l.online(l.self) { // somebody left while the piece was on its way
-		return nil, errOffline
-	}
 	response := l.answer(r, to.handler)
 	l.mu.Lock()
+	if !to.online || !l.self.online { // somebody left while the piece was on its way
+		l.mu.Unlock()
+		return nil, errOffline
+	}
 	faulty := to.faulty
 	if response.StatusCode == http.StatusOK {
 		to.sent++
