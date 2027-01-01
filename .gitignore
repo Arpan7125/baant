@@ -1,4 +1,6 @@
-baant
+/baant
+/demo
 *.exe
 /bin/
 *.log
+.baant/

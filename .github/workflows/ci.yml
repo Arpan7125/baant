@@ -1,0 +1,44 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - name: Tests
+        run: go test -count=3 ${{ runner.os == 'Linux' && '-race' || '' }} ./...
+      - name: Try broken input for a while
+        if: runner.os == 'Linux'
+        run: go test ./internal/pieces -fuzz FuzzDecode -fuzztime 20s
+      - name: Known security problems
+        if: runner.os == 'Linux'
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: Share a file between two real programs
+        run: |
+          go build -o bin/ ./cmd/baant
+          export BAANT_TRACKER=http://127.0.0.1:7170
+          mkdir a b && head -c 5000000 /dev/urandom > a/notes.bin
+          ./bin/baant tracker -listen 127.0.0.1:7170 &
+          sleep 1
+          ./bin/baant share -dir a -name Asha -listen 127.0.0.1:0 &
+          sleep 3
+          ./bin/baant get -dir b -name Bilal -listen 127.0.0.1:0 "$(./bin/baant search notes | cut -d' ' -f1)"
+          cmp a/notes.bin b/notes.bin
