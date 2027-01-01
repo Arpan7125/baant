@@ -37,7 +37,9 @@ func main() {
 			rooms.Sweep()
 		}
 	}()
+	finished := make(chan struct{})
 	go func() {
+		defer close(finished)
 		<-ctx.Done()
 		finish, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -47,5 +49,6 @@ func main() {
 	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+	<-finished // ListenAndServe returns before the last requests are answered
 	rooms.Close()
 }

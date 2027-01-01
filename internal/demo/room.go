@@ -96,7 +96,7 @@ func (r *room) join(i int, name string, speed time.Duration) error {
 	h := &host{address: fmt.Sprintf("10.0.0.%d:7000", i+1), online: true, line: make(chan struct{}, 1), delay: speed * time.Duration(8+(i*5)%6) / 10}
 	web := &http.Client{Transport: link{r.net, h}}
 	node, err := peer.New(peer.Config{
-		Name: name, Dir: dir, Port: 7000, HTTP: web, Poll: speed,
+		Name: name, Dir: dir, Port: 7000, HTTP: web, Poll: speed, Patience: 10 * speed,
 		Tracker: &tracker.Client{URL: "http://" + trackerHost, HTTP: web},
 		OnEvent: func(e peer.Event) { r.event(name, e) },
 	})
@@ -131,6 +131,8 @@ func (r *room) event(who string, e peer.Event) {
 		r.say(fmt.Sprintf("%s started fetching %s.", who, r.fileName(e.File)))
 	case "damaged":
 		r.say(fmt.Sprintf("%s got a damaged piece %d from %s and threw it away.", who, e.Piece+1, e.From.Name))
+	case "banned":
+		r.say(fmt.Sprintf("%s will not ask %s for a few seconds.", who, e.From.Name))
 	case "done":
 		r.say(fmt.Sprintf("%s %s all of %s.", who, have, r.fileName(e.File)))
 	}
@@ -169,23 +171,33 @@ func (r *room) fetch(file int) {
 	}
 }
 
-func (r *room) set(i int, online, faulty bool) {
+// set changes what is given and leaves the rest as it is.
+func (r *room) set(i int, online, faulty *bool) {
 	h := r.students[i].host
 	r.net.mu.Lock()
 	wasOnline, wasFaulty := h.online, h.faulty
-	h.online, h.faulty = online, faulty
+	if online != nil {
+		h.online = *online
+	}
+	if faulty != nil {
+		h.faulty = *faulty
+	}
+	isOnline, isFaulty := h.online, h.faulty
 	r.net.mu.Unlock()
-	name := names[i]
-	switch {
-	case wasOnline && !online:
-		r.say(name + " lost the connection.")
-	case !wasOnline && online:
-		r.say(name + " is back.")
+	name, is := names[i], "is"
+	if i == 0 {
+		is = "are"
 	}
 	switch {
-	case !wasFaulty && faulty:
+	case wasOnline && !isOnline:
+		r.say(name + " lost the connection.")
+	case !wasOnline && isOnline:
+		r.say(name + " " + is + " back.")
+	}
+	switch {
+	case !wasFaulty && isFaulty:
 		r.say("From now on " + name + " sends damaged pieces.")
-	case wasFaulty && !faulty:
+	case wasFaulty && !isFaulty:
 		r.say(name + " sends good pieces again.")
 	}
 }
@@ -271,7 +283,9 @@ func (r *room) finished(file int) (string, bool) {
 }
 
 func (r *room) close() {
+	r.mu.Lock() // fetch must not start anything once Wait is running
 	r.cancel()
+	r.mu.Unlock()
 	r.running.Wait()
 	_ = os.RemoveAll(r.dir)
 }

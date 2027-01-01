@@ -49,6 +49,9 @@ type Config struct {
 	HTTP    *http.Client
 	// Poll is how often a download looks for new peers and pieces.
 	Poll time.Duration
+	// Patience is how long a peer that sent damaged pieces is left alone, and the longest pause before asking one
+	// again that did not answer. 0 means 60 polls and 30 seconds.
+	Patience time.Duration
 	// OnlyFetched leaves everything else in the folder alone: nothing but fetched files is shared.
 	OnlyFetched bool
 	OnEvent     func(Event)

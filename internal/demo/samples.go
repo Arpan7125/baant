@@ -17,9 +17,9 @@ type sample struct {
 
 // samples are invented. Nobody's real notes are in here.
 var samples = []sample{
-	{"Operating systems notes.txt", "Only Asha has it", notes(40), []int{1}},
-	{"Physics lab readings.csv", "Bilal and Chitra have it", readings(24), []int{2, 3}},
-	{"Old question papers.txt", "Only Dev has it", questions(32), []int{4}},
+	{"Operating systems notes.txt", "Only Asha had it at the start", notes(40), []int{1}},
+	{"Physics lab readings.csv", "Bilal and Chitra had it at the start", readings(24), []int{2, 3}},
+	{"Old question papers.txt", "Only Dev had it at the start", questions(32), []int{4}},
 }
 
 func fill(count int, seed uint64, first string, line func(i int, r *rand.Rand) string) []byte {

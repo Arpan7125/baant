@@ -314,8 +314,8 @@ func (d *download) fromHost(peer tracker.Peer) (count int) {
 }
 
 // drop lets go of a peer and does not ask it again for some time.
-func (d *download) drop(s *source, polls time.Duration) {
-	d.banned[s.peer.Key] = time.Now().Add(polls * d.n.Poll)
+func (d *download) drop(s *source, pause time.Duration) {
+	d.banned[s.peer.Key] = time.Now().Add(pause)
 	if d.sources[s.peer.Key] == s {
 		delete(d.sources, s.peer.Key)
 	}
@@ -328,7 +328,7 @@ func (d *download) makeRoom(s *source) bool {
 	if time.Since(s.useful) < uselessPolls*d.n.Poll || (len(d.sources) < maxSources && d.fromHost(s.peer) < maxPerHost) {
 		return false
 	}
-	d.drop(s, 2*uselessPolls)
+	d.drop(s, 2*uselessPolls*d.n.Poll)
 	return true
 }
 
@@ -365,8 +365,13 @@ func (d *download) work(ctx context.Context, s *source) {
 			d.n.OnEvent(Event{Kind: "damaged", File: d.id, Piece: piece, From: s.peer})
 			if damaged++; damaged >= maxDamaged {
 				d.mu.Lock()
-				d.drop(s, banPolls)
+				if d.n.Patience > 0 {
+					d.drop(s, d.n.Patience)
+				} else {
+					d.drop(s, banPolls*d.n.Poll)
+				}
 				d.mu.Unlock()
+				d.n.OnEvent(Event{Kind: "banned", File: d.id, From: s.peer})
 				return
 			}
 		default:
@@ -378,7 +383,11 @@ func (d *download) work(ctx context.Context, s *source) {
 			s.failing = true
 			d.mu.Unlock()
 			checked = time.Time{}
-			_ = sleep(ctx, min(d.n.Poll<<min(failures-1, 5), 30*time.Second))
+			longest := 30 * time.Second
+			if d.n.Patience > 0 {
+				longest = d.n.Patience
+			}
+			_ = sleep(ctx, min(d.n.Poll<<min(failures-1, 5), longest))
 		}
 	}
 }

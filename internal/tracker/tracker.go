@@ -189,7 +189,7 @@ func (t *Tracker) announce(a Announcement, host string) (int, error) {
 			continue
 		}
 		entries += len(m.Files)
-		if computer(m.host) == computer(host) {
+		if Computer(m.host) == Computer(host) {
 			same++
 		}
 	}
@@ -203,8 +203,8 @@ func (t *Tracker) announce(a Announcement, host string) (int, error) {
 	return http.StatusOK, nil
 }
 
-// computer is the part of an address that stands for one computer. One with IPv6 can choose among 2^64 addresses.
-func computer(host string) string {
+// Computer is the part of an address that stands for one computer. One with IPv6 can choose among 2^64 addresses.
+func Computer(host string) string {
 	ip, err := netip.ParseAddr(host)
 	if err != nil || ip.Unmap().Is4() {
 		return host
@@ -258,7 +258,7 @@ func (t *Tracker) collect(match func(name string) bool, only *pieces.Hash) Found
 	sort.Slice(members, func(i, j int) bool { return members[i].Key < members[j].Key })
 	for _, m := range members {
 		for _, f := range m.Files {
-			v := vote{computer(m.host), f.ID}
+			v := vote{Computer(m.host), f.ID}
 			if only != nil && f.ID != *only || voted[v] {
 				continue
 			}
