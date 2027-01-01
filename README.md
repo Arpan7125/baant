@@ -9,7 +9,9 @@ Share files with the people around you without uploading them anywhere. Baant cu
 
 ## Try it
 
-The demo shows six **simulated** students. They run the same code as the real program, with a slowed-down network in between. Take someone offline, or make them send damaged pieces, and watch the others cope. With Go 1.25 or newer:
+**[Open the demo](https://baant-demo.onrender.com)**. It sleeps when nobody uses it, so the first visit can take up to a minute.
+
+It shows six **simulated** students. They run the same code as the real program, with a slowed-down network in between. Take someone offline, or make them send damaged pieces, and watch the others cope. To run it yourself, with Go 1.25 or newer:
 
 ```
 go run ./cmd/demo
@@ -19,9 +21,7 @@ Open http://localhost:3000.
 
 ## Use it for real
 
-```
-go build ./cmd/baant
-```
+Download the program for Windows, Linux or Mac from [Releases](https://github.com/Arpan7125/baant/releases/latest), or build it with `go build ./cmd/baant`. The commands below call it `baant`: rename the download, or type its full name.
 
 One computer keeps the list of who has what. It prints the address that the others need:
 
