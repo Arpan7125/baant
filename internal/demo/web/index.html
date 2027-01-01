@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Baant: share files without a file server</title>
+  <meta name="description" content="Watch six simulated students pass a file around in pieces, straight from one to the other.">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" type="module"></script>
+</head>
+<body>
+  <header>
+    <p class="brand"><img src="icon.svg" alt="" width="30" height="30"> Baant</p>
+    <a href="https://github.com/Arpan7125/baant">Code and download</a>
+  </header>
+  <main>
+    <h1>One student has the notes. Soon everyone does.</h1>
+    <p class="lead">Baant cuts a file into pieces and passes them straight between computers. Nobody uploads anything to a server, and every piece is checked when it arrives. Pick a file to fetch and watch.</p>
+    <p id="problem" class="problem" role="alert" hidden></p>
+    <div id="stage" hidden>
+      <div id="files" class="files" role="group" aria-label="Files you can fetch"></div>
+      <section aria-labelledby="result">
+        <div class="bar">
+          <h2 id="result" aria-live="polite"></h2>
+          <a id="save" class="button" hidden download>Save the file</a>
+          <button id="again" type="button">Start over</button>
+        </div>
+        <ul id="legend" class="legend" aria-label="Colour of the student who sent a piece"></ul>
+        <ul id="students" class="students"></ul>
+      </section>
+      <section>
+        <h2>What just happened</h2>
+        <ol id="log" class="log"></ol>
+      </section>
+    </div>
+    <p id="loading" role="status">Gathering the students…</p>
+    <p class="small">The students are simulated and the files are invented. They run the same code as the real program, with a slowed-down network in between. Only you see this group, and it ends after 10 minutes without you.</p>
+  </main>
+  <noscript><p>This demo needs JavaScript.</p></noscript>
+</body>
+</html>

@@ -1,0 +1,55 @@
+:root {
+  --ink: #14213d; --soft: #56607a; --line: #cfd5e1; --page: #fff; --wash: #f1f4f9;
+  --s0: #14213d; --s1: #d1495b; --s2: #b87400; --s3: #0b7a75; --s4: #7048b6; --s5: #2f7d32; --own: #8b95a9;
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--page); font: 1rem/1.5 system-ui, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .75rem 1.25rem; border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: .6rem; margin: 0; font-size: 1.25rem; font-weight: 800; }
+a { color: inherit; text-underline-offset: .2em; }
+header a { padding: .6rem 0; }
+main { max-width: 68rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+h1 { max-width: 20ch; margin: 0 0 .75rem; font-size: clamp(1.9rem, 5vw, 3rem); line-height: 1.08; letter-spacing: -.02em; text-wrap: balance; }
+h2 { margin: 0; font-size: 1.2rem; }
+.lead { max-width: 62ch; margin: 0 0 1.75rem; color: var(--soft); font-size: 1.1rem; }
+.small { max-width: 75ch; margin-top: 2.5rem; color: var(--soft); font-size: .9rem; }
+.problem { padding: .75rem 1rem; border-left: 4px solid var(--s1); background: #fdf0f1; }
+section { margin-top: 2rem; }
+button, .button { min-height: 2.75rem; padding: .5rem 1rem; border: 1px solid var(--ink); border-radius: 4px; color: var(--ink); background: #fff; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+button:hover, .button:hover { background: var(--wash); }
+button:focus-visible, a:focus-visible { outline: 3px solid var(--s1); outline-offset: 2px; }
+.files { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .75rem; }
+.files button { padding: 1rem; text-align: left; }
+.files span { display: block; color: var(--soft); font-size: .9rem; font-weight: 400; }
+.files button[aria-pressed=true] { color: #fff; background: var(--ink); }
+.files button[aria-pressed=true] span { color: #d6dcea; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.bar h2 { flex: 1 1 18rem; }
+.button { background: var(--ink); color: #fff; }
+.button:hover { background: #26375f; }
+.legend { display: flex; flex-wrap: wrap; gap: .25rem 1.1rem; margin: 1rem 0; padding: 0; list-style: none; font-size: .9rem; }
+.legend li { display: flex; align-items: center; gap: .4rem; }
+.legend i { width: .9rem; height: .9rem; border-radius: 2px; }
+.students { margin: 0; padding: 0; list-style: none; }
+.students > li { display: grid; grid-template-columns: 9rem 1fr auto; gap: .5rem 1.25rem; align-items: center; padding: .9rem 0; border-top: 1px solid var(--line); }
+.students > li:first-child { padding: 1.1rem; border: 2px solid var(--ink); border-radius: 6px; margin-bottom: .5rem; }
+.who strong { display: block; }
+.who span { color: var(--soft); font-size: .9rem; }
+.pieces { display: grid; grid-template-columns: repeat(auto-fill, minmax(1.05rem, 1fr)); gap: 3px; }
+.pieces i { height: 1.05rem; border-radius: 2px; background: #e4e8f0; transition: background-color .3s; }
+.pieces .p0, .legend .p0 { background: var(--s0); } .pieces .p1, .legend .p1 { background: var(--s1); }
+.pieces .p2, .legend .p2 { background: var(--s2); } .pieces .p3, .legend .p3 { background: var(--s3); }
+.pieces .p4, .legend .p4 { background: var(--s4); } .pieces .p5, .legend .p5 { background: var(--s5); }
+.pieces .ph, .legend .ph { background: repeating-linear-gradient(135deg, var(--own) 0 3px, #b9c1d0 3px 6px); }
+.offline .pieces { opacity: .35; }
+.switches { display: flex; gap: .5rem; }
+.switches button { font-size: .9rem; font-weight: 500; border-color: #7d879c; }
+.switches button[aria-pressed=true] { color: #fff; background: #a92d40; border-color: #a92d40; }
+.log { margin: .5rem 0 0; padding: 0; list-style: none; max-height: 16rem; overflow: auto; }
+.log li { padding: .4rem 0; border-bottom: 1px solid var(--line); }
+[hidden] { display: none !important; }
+@media (max-width: 48rem) {
+  .students > li { grid-template-columns: 1fr; }
+  .switches { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
