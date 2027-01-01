@@ -1,0 +1,4 @@
+baant
+*.exe
+/bin/
+*.log
