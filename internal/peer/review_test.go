@@ -127,27 +127,30 @@ func (w *world) peers(id pieces.Hash) []tracker.Peer {
 
 func TestARestartedTrackerDoesNotStopADownload(t *testing.T) {
 	var current atomic.Pointer[http.Handler]
-	fresh := func() { h := tracker.New().Handler(); current.Store(&h) }
-	fresh()
+	first := tracker.New().Handler()
+	current.Store(&first)
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { (*current.Load()).ServeHTTP(rw, r) }))
 	defer server.Close()
 	w := setup(t)
 	w.tracker = server.URL
 	data := random(20 * pieces.MinSize)
-	seed := w.join("Asha", w.folder(map[string][]byte{"a": data}), slow(20*time.Millisecond))
+	w.join("Asha", w.folder(map[string][]byte{"a": data}), slow(20*time.Millisecond))
 	me := w.join("Me", t.TempDir(), nil)
 	done := make(chan struct{})
 	go func() { w.fetch(me, idOf(data), "a", data); close(done) }()
 	eventually(t, "a few pieces", func() bool { return me.saw("piece") > 2 })
-	// The seed cannot reach the new tracker, so it is never listed again.
-	seed.Tracker.HTTP = &http.Client{Transport: refuse{}}
-	fresh()
+	// The new tracker knows nobody and takes no announcements, so the seed is never listed again.
+	empty := tracker.New().Handler()
+	var restarted http.Handler = http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			http.Error(rw, "{}", http.StatusServiceUnavailable)
+			return
+		}
+		empty.ServeHTTP(rw, r)
+	})
+	current.Store(&restarted)
 	<-done
 }
-
-type refuse struct{}
-
-func (refuse) RoundTrip(*http.Request) (*http.Response, error) { return nil, errors.New("no way") }
 
 func TestABusyPeerIsNotCalledUnreachable(t *testing.T) {
 	w := setup(t)
