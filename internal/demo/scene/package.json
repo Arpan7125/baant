@@ -1,0 +1,14 @@
+{
+  "name": "baant-table",
+  "private": true,
+  "type": "module",
+  "description": "The 3D table on the demo page. The built file is ../web/table.js, so Go needs no Node.",
+  "scripts": {
+    "build": "esbuild table.js --bundle --minify --format=esm --target=es2022 --legal-comments=inline --outfile=../web/table.js"
+  },
+  "devDependencies": {
+    "@fontsource-variable/baloo-2": "^6.0.3",
+    "esbuild": "^0.28.2",
+    "three": "^0.188.0"
+  }
+}

@@ -130,7 +130,7 @@ func (r *room) event(who string, e peer.Event) {
 	case "start":
 		r.say(fmt.Sprintf("%s started fetching %s.", who, r.fileName(e.File)))
 	case "damaged":
-		r.say(fmt.Sprintf("%s got a damaged piece %d from %s and threw it away.", who, e.Piece+1, e.From.Name))
+		r.say(fmt.Sprintf("%s got a damaged piece %d of %s from %s and threw it away.", who, e.Piece+1, r.fileName(e.File), e.From.Name))
 	case "banned":
 		r.say(fmt.Sprintf("%s will not ask %s for a few seconds.", who, e.From.Name))
 	case "done":

@@ -5,39 +5,88 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Baant: share files without a file server</title>
   <meta name="description" content="Watch six simulated students pass a file around in pieces, straight from one to the other.">
+  <meta name="theme-color" content="#c3d68a">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/baloo2.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
   <script src="app.js" type="module"></script>
 </head>
 <body>
-  <header>
-    <p class="brand"><img src="icon.svg" alt="" width="30" height="30"> Baant</p>
-    <a href="https://github.com/Arpan7125/baant">Code and download</a>
-  </header>
   <main>
-    <h1>One student has the notes. Soon everyone does.</h1>
-    <p class="lead">Baant cuts a file into pieces and passes them straight between computers. Nobody uploads anything to a server, and every piece is checked when it arrives. Pick a file and watch six simulated students pass it around. Then take one offline, or let one send damaged pieces.</p>
-    <p id="problem" class="problem" role="alert" hidden></p>
-    <p id="slow" class="problem slow" role="status" hidden>The server is slow to answer. One moment…</p>
-    <div id="stage" hidden>
-      <div id="files" class="files" role="group" aria-label="Files you can fetch"></div>
-      <section aria-labelledby="result">
-        <div class="bar">
-          <h2 id="result" aria-live="polite"></h2>
-          <a id="save" class="button" hidden download>Save the file</a>
+    <div class="hero">
+      <header>
+        <p class="brand"><img src="icon.svg" alt="" width="32" height="32"> Baant</p>
+        <a href="#use">Use it for real</a>
+      </header>
+      <div class="words">
+        <h1>Share it out. Nobody gets less.</h1>
+        <p class="lead">Baant cuts a file into pieces and passes them straight from computer to computer. No file goes to a server, and every piece is checked when it arrives.</p>
+        <p id="problem" class="problem" role="alert" hidden></p>
+        <p id="slow" class="problem slow" role="status" hidden>The server is slow to answer. One moment…</p>
+        <noscript><p class="problem">The demo needs JavaScript. The program itself does not: see below.</p></noscript>
+        <p id="loading" role="status" hidden>Gathering the students…</p>
+        <div id="pick" hidden>
+          <p class="ask" id="ask">Pick a file, and six simulated students pass it round</p>
+          <div id="files" class="files" role="group" aria-labelledby="ask"></div>
+          <div class="bar">
+            <p id="result" aria-live="polite"></p>
+            <a id="save" class="button" hidden download>Save the file</a>
+          </div>
         </div>
+      </div>
+      <div id="table" class="table">
+        <div id="view" class="view" aria-hidden="true"></div>
+        <div class="under"><p id="hint" aria-hidden="true"></p> <button id="fresh" type="button" hidden>Start over</button></div>
+      </div>
+    </div>
+    <div id="stage" class="page" hidden>
+      <section aria-labelledby="who">
+        <div class="bar">
+          <h2 id="who">Who gave which piece</h2>
+          <button id="again" type="button">Start over</button>
+        </div>
+        <p class="about">Take someone offline, or let someone send damaged pieces, and watch the others cope. Only you see this group. It ends after ten minutes without you.</p>
         <ul id="legend" class="legend" aria-label="Colour of the student who sent a piece"></ul>
         <ul id="students" class="students"></ul>
-        <p><button id="again" type="button">Start over</button></p>
       </section>
-      <section>
-        <h2>What just happened</h2>
-        <ol id="log" class="log"></ol>
+      <section aria-labelledby="happened">
+        <h2 id="happened">What just happened</h2>
+        <ol id="log" class="log" tabindex="0" aria-labelledby="happened"></ol>
       </section>
     </div>
-    <p id="loading" role="status">Gathering the students…</p>
-    <p class="small">The students are simulated and the files are invented. They run the same code as the real program, with a slowed-down network in between. Only you see this group, and it ends about 15 minutes after you leave.</p>
+    <section id="use" class="use" aria-labelledby="real">
+      <div class="page">
+        <div>
+          <h2 id="real">Now with your own files</h2>
+          <p>The students above are simulated, but they run the same code as the real program. It works on one network, such as a hostel, a lab or a home.</p>
+          <p><a class="button" href="https://github.com/Arpan7125/baant/releases/latest">Download Baant</a></p>
+          <p class="small">For Windows, Linux and Mac. The programs are not signed, so your system may warn you, and the Mac version has not been tried on a Mac.</p>
+          <p class="small">On Windows, rename the file to baant.exe and type <code>.\baant</code> in the commands. On Linux and Mac, rename it to baant, run <code>chmod +x baant</code> once, and type <code>./baant</code>.</p>
+        </div>
+        <ol class="steps">
+          <li>
+            <h3>One computer keeps the list</h3>
+            <p>It knows who has what, and never sees a file. It prints the address the others need.</p>
+            <pre tabindex="0"><code>baant tracker</code></pre>
+          </li>
+          <li>
+            <h3>Everyone else shares a folder</h3>
+            <p>Use the address that the first computer printed, and a folder that exists.</p>
+            <pre tabindex="0"><code>baant share -tracker http://192.168.1.10:7070 -dir notes -name Asha</code></pre>
+          </li>
+          <li>
+            <h3>Search, then fetch</h3>
+            <p>Copy the whole ID that the search shows. You pass on what you have while the rest is still coming.</p>
+            <pre tabindex="0"><code>baant search -tracker http://192.168.1.10:7070 physics
+baant get -tracker http://192.168.1.10:7070 463a0f09…</code></pre>
+          </li>
+        </ol>
+      </div>
+    </section>
   </main>
-  <noscript><p>This demo needs JavaScript.</p></noscript>
+  <footer class="page">
+    <p>Transfers are not encrypted, and everyone on the network who reaches the list can fetch what you share. Share only what you may give away. The sample files here are invented.</p>
+    <p><span lang="hi">बाँट</span> (baant) comes from the Hindi word for sharing out. Built by Arpan Mukherjee with AI help, January 2027. <a href="https://github.com/Arpan7125/baant">Read the code on GitHub</a></p>
+  </footer>
 </body>
 </html>
