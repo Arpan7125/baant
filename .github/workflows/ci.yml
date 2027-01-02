@@ -31,6 +31,13 @@ jobs:
       - name: Known security problems
         if: runner.os == 'Linux'
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: The built 3D table matches its source
+        if: runner.os == 'Linux'
+        run: |
+          cd internal/demo/scene
+          npm ci
+          npm run build
+          git diff --exit-code --text -- ../web/table.js
       - name: Share a file between two real programs
         run: |
           go build -o bin/ ./cmd/baant

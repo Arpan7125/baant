@@ -108,8 +108,8 @@ function choose(i) {
   const click = update(`/files/${i}`, 'POST');
   trouble('');
   draw(last);
-  if ($('students').getBoundingClientRect().top > innerHeight * 0.6) {
-    $('result').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  if (table && $('table').getBoundingClientRect().top > innerHeight * 0.4) { // below the buttons on a phone
+    $('result').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth' });
   }
   return click;
 }
@@ -122,6 +122,44 @@ function change(i, what) {
   trouble('');
   draw(last);
   return click;
+}
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+let table = null;
+
+/** The 3D table shows the same as the list. The page works without it. */
+async function setTable() {
+  const box = $('table');
+  const none = () => { table = null; delete box.dataset.ready; box.dataset.none = ''; };
+  if (!window.WebGL2RenderingContext || navigator.connection?.saveData) return none();
+  try {
+    const { createTable } = await import('./table.js');
+    let gone;
+    table = await createTable($('view'), {
+      words: ['OS', 'F=ma', 'Q&A'], // in the order of the files
+      still: calm.matches,
+      onPlate: (i) => change(i, 'online'),
+      onLost: (lost) => { // the graphics card may come back
+        clearTimeout(gone);
+        if (lost) gone = setTimeout(() => { box.dataset.none = ''; }, 5000);
+        else delete box.dataset.none;
+      },
+    });
+    if (matchMedia('(hover: none)').matches) $('hint').textContent = 'Tap a plate to take that student offline';
+    $('hint').hidden = false;
+    if (last) table.show(last, chosen ?? 0);
+    box.dataset.ready = '';
+  } catch (error) {
+    console.warn('The 3D table could not start.', error);
+    none();
+  }
+}
+
+/** A line of the log about a damaged piece, shown on the table. */
+function spoil(state, line) {
+  const [, to, piece, from] = line.match(/^(\w+) got a damaged piece (\d+) from (\w+)/) ?? [];
+  const at = (name) => state.students.findIndex((s) => s.name.toLowerCase() === name.toLowerCase());
+  if (to && at(to) >= 0 && at(from) >= 0) table?.spoil(at(to), at(from), piece - 1);
 }
 
 const initial = (state, c) => (/\d/.test(c) ? state.students[c].name[0] : '');
@@ -142,7 +180,7 @@ function build(state) {
 }
 
 function headline(state) {
-  if (chosen === null) return 'Pick a file above.';
+  if (chosen === null) return '';
   const file = state.files[chosen];
   const { have, done } = state.students[0].files[chosen];
   const from = new Set(have.replaceAll(/[.h]/g, '')).size;
@@ -177,6 +215,7 @@ function draw(state) {
     chosen = going < 0 ? null : going;
   }
   $('stage').hidden = false;
+  $('pick').hidden = false;
   $('loading').hidden = true;
   state.files.forEach((file, i) => {
     const button = $('files').children[i];
@@ -211,9 +250,13 @@ function draw(state) {
   const log = $('log');
   const drawn = fresh ? 0 : Number(log.dataset.logged ?? 0);
   if (fresh) log.replaceChildren();
-  state.log.slice(Math.max(0, state.log.length - (state.logged - drawn))).forEach((line) => log.prepend(make('li', { textContent: line })));
+  state.log.slice(Math.max(0, state.log.length - (state.logged - drawn))).forEach((line) => {
+    log.prepend(make('li', { textContent: line }));
+    if (!fresh) spoil(state, line);
+  });
   while (log.children.length > 40) log.lastChild.remove();
   log.dataset.logged = state.logged;
+  table?.show(state, chosen ?? 0);
 }
 
 $('again').onclick = () => { note = ''; open(); };
@@ -221,5 +264,6 @@ document.addEventListener('visibilitychange', () => {
   hiddenSince = Date.now();
   if (!document.hidden && room && !ended) update();
 });
+setTable();
 if (room) update();
 else open();

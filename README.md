@@ -3,7 +3,7 @@
 Share files with the people around you without uploading them anywhere. Baant cuts a file into pieces and passes them straight from computer to computer.
 *Baant* (बाँट) comes from the Hindi word for sharing out.
 
-![Six students passing the pieces of one file to each other](docs/screenshot.png)
+![Six steel plates on a green table. Pieces of one file, drawn as sweets, pass from plate to plate](docs/screenshot.png)
 
 > **Rebuilt.** This began in March 2026 as a "P2P academic library". Its README called it decentralized, but every file went through one server. It was rebuilt from scratch on 1 January 2027 with AI help (Claude), this time with real peers.
 
@@ -11,7 +11,7 @@ Share files with the people around you without uploading them anywhere. Baant cu
 
 **[Open the demo](https://baant-demo.onrender.com)**. It sleeps when nobody uses it, so the first visit can take up to a minute.
 
-It shows six **simulated** students. They run the same code as the real program, with a slowed-down network in between. Take someone offline, or make them send damaged pieces, and watch the others cope. To run it yourself, with Go 1.25 or newer:
+It shows six **simulated** students. They run the same code as the real program, with a slowed-down network in between. A file is a slab of sweet on a plate. It is cut into pieces, every piece has the colour of the student who sent it, and a full plate can be read again. Take someone offline, or make them send damaged pieces, and watch the others cope. To run it yourself, with Go 1.25 or newer:
 
 ```
 go run ./cmd/demo
@@ -50,7 +50,7 @@ You can set `BAANT_TRACKER` instead of typing the address each time. The firewal
 - **Announcements are signed** (Ed25519), so nobody can change or remove somebody else's entry while the tracker runs. The tracker lists the address a message came from, not one the sender claims.
 - **File names from others** are cleaned, so that a name cannot point outside your folder, and nothing of yours is replaced.
 
-It is written in Go with the standard library only.
+The program and the demo server are written in Go with the standard library only. The 3D table on the demo page uses [three.js](https://threejs.org) (MIT). Its source is in `internal/demo/scene`, and the built file is checked in, so Go needs no Node. To change it: `npm ci && npm run build` in that folder. The font is [Baloo 2](https://fonts.google.com/specimen/Baloo+2), under the Open Font License.
 
 ## Limits
 
