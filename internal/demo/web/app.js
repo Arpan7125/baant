@@ -35,6 +35,7 @@ function trouble(text) {
   const all = [note, text].filter(Boolean).join(' ');
   set($('problem'), 'textContent', all);
   $('problem').hidden = !all;
+  hint();
 }
 
 function later() {
@@ -45,7 +46,7 @@ function later() {
 }
 
 /** Gets the current state, or changes something and gets the state after that. */
-async function update(path = '', method = 'GET', body = undefined) {
+async function update(path = '', method = 'GET', body = undefined, undo = undefined) {
   clearTimeout(timer);
   const mine = ++turn;
   const change = method !== 'GET';
@@ -66,7 +67,9 @@ async function update(path = '', method = 'GET', body = undefined) {
       }
       ended = true;
       note = 'This group has ended. Press "Start over" for a new one.';
+      undo?.();
       trouble('');
+      draw(last);
       return;
     }
     trouble(error.status ? '' : 'The connection is lost. Trying again.');
@@ -102,7 +105,7 @@ async function open() {
 }
 
 function choose(i) {
-  if (ended) return;
+  if (!last || ended) return;
   chosen = i;
   sessionStorage.setItem('baant-file', i);
   const click = update(`/files/${i}`, 'POST');
@@ -115,10 +118,11 @@ function choose(i) {
 }
 
 function change(i, what) {
-  if (ended) return;
+  if (!last || ended) return;
   const value = !last.students[i][what];
-  const click = update(`/students/${i}`, 'PUT', { [what]: value });
-  last.students[i][what] = value; // shown at once, and the next click builds on it
+  const student = last.students[i];
+  const click = update(`/students/${i}`, 'PUT', { [what]: value }, () => { student[what] = !value; });
+  student[what] = value; // shown at once, and the next click builds on it
   trouble('');
   draw(last);
   return click;
@@ -126,6 +130,23 @@ function change(i, what) {
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 let table = null;
+
+/** The line under the table. On a phone, the messages at the top may be out of sight. */
+function hint() {
+  const plates = `${matchMedia('(hover: none)').matches ? 'Tap' : 'Click'} a plate to take that student offline`;
+  const message = $('problem').hidden ? '' : $('problem').textContent;
+  const ready = $('table').dataset.ready !== undefined;
+  set($('hint'), 'textContent', ready ? (ended ? 'This group has ended.' : message || plates) : message ? '' : 'Setting the table…');
+  $('fresh').hidden = !ended;
+}
+
+/** Puts the newest state on the table, as soon as there is a table and a state. */
+function serve() {
+  if (!table || !last) return;
+  table.show(last, chosen ?? 0);
+  $('table').dataset.ready = '';
+  hint();
+}
 
 /** The 3D table shows the same as the list. The page works without it. */
 async function setTable() {
@@ -138,6 +159,7 @@ async function setTable() {
     table = await createTable($('view'), {
       words: ['OS', 'F=ma', 'Q&A'], // in the order of the files
       still: calm.matches,
+      active: () => Boolean(last) && !ended,
       onPlate: (i) => change(i, 'online'),
       onLost: (lost) => { // the graphics card may come back
         clearTimeout(gone);
@@ -145,10 +167,7 @@ async function setTable() {
         else delete box.dataset.none;
       },
     });
-    if (matchMedia('(hover: none)').matches) $('hint').textContent = 'Tap a plate to take that student offline';
-    $('hint').hidden = false;
-    if (last) table.show(last, chosen ?? 0);
-    box.dataset.ready = '';
+    serve();
   } catch (error) {
     console.warn('The 3D table could not start.', error);
     none();
@@ -157,9 +176,10 @@ async function setTable() {
 
 /** A line of the log about a damaged piece, shown on the table. */
 function spoil(state, line) {
-  const [, to, piece, from] = line.match(/^(\w+) got a damaged piece (\d+) from (\w+)/) ?? [];
+  const [, to, piece, file, from] = line.match(/^(\w+) got a damaged piece (\d+) of (.+) from (\w+) and /) ?? [];
+  if (file !== state.files[chosen]?.name) return;
   const at = (name) => state.students.findIndex((s) => s.name.toLowerCase() === name.toLowerCase());
-  if (to && at(to) >= 0 && at(from) >= 0) table?.spoil(at(to), at(from), piece - 1);
+  if (at(to) >= 0 && at(from) >= 0) table?.spoil(at(to), at(from), piece - 1);
 }
 
 const initial = (state, c) => (/\d/.test(c) ? state.students[c].name[0] : '');
@@ -180,11 +200,12 @@ function build(state) {
 }
 
 function headline(state) {
+  if (ended) return 'This group has ended.';
   if (chosen === null) return '';
   const file = state.files[chosen];
   const { have, done } = state.students[0].files[chosen];
   const from = new Set(have.replaceAll(/[.h]/g, '')).size;
-  if (done) return `You have all of ${file.name}. Its ${file.pieces} pieces came from ${plural(from, 'student')}.`;
+  if (done) return `You have it all: ${file.pieces} pieces from ${plural(from, 'student')}.`;
   if (!file.started) return `${file.name} is not being fetched yet.`;
   if (!state.students[0].online) return 'You are offline. What you have is kept.';
   const missing = [...have].flatMap((c, p) => (c === '.' ? [p] : []));
@@ -256,14 +277,16 @@ function draw(state) {
   });
   while (log.children.length > 40) log.lastChild.remove();
   log.dataset.logged = state.logged;
-  table?.show(state, chosen ?? 0);
+  for (const button of document.querySelectorAll('#files button, #students button')) set(button, 'disabled', ended);
+  serve();
 }
 
-$('again').onclick = () => { note = ''; open(); };
+for (const id of ['again', 'fresh']) $(id).onclick = () => { note = ''; open(); };
 document.addEventListener('visibilitychange', () => {
   hiddenSince = Date.now();
   if (!document.hidden && room && !ended) update();
 });
+hint();
 setTable();
 if (room) update();
 else open();

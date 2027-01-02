@@ -20,10 +20,11 @@
       </header>
       <div class="words">
         <h1>Share it out. Nobody gets less.</h1>
-        <p class="lead">Baant cuts a file into pieces and passes them straight from computer to computer. Nothing is uploaded, and every piece is checked when it arrives.</p>
+        <p class="lead">Baant cuts a file into pieces and passes them straight from computer to computer. No file goes to a server, and every piece is checked when it arrives.</p>
         <p id="problem" class="problem" role="alert" hidden></p>
         <p id="slow" class="problem slow" role="status" hidden>The server is slow to answer. One moment…</p>
-        <p id="loading" role="status">Gathering the students…</p>
+        <noscript><p class="problem">The demo needs JavaScript. The program itself does not: see below.</p></noscript>
+        <p id="loading" role="status" hidden>Gathering the students…</p>
         <div id="pick" hidden>
           <p class="ask" id="ask">Pick a file, and six simulated students pass it round</p>
           <div id="files" class="files" role="group" aria-labelledby="ask"></div>
@@ -35,7 +36,7 @@
       </div>
       <div id="table" class="table">
         <div id="view" class="view" aria-hidden="true"></div>
-        <p id="hint" class="hint" aria-hidden="true" hidden>Click a plate to take that student offline</p>
+        <div class="under"><p id="hint" aria-hidden="true"></p> <button id="fresh" type="button" hidden>Start over</button></div>
       </div>
     </div>
     <div id="stage" class="page" hidden>
@@ -44,7 +45,7 @@
           <h2 id="who">Who gave which piece</h2>
           <button id="again" type="button">Start over</button>
         </div>
-        <p class="about">Take someone offline, or let someone send damaged pieces, and watch the others cope.</p>
+        <p class="about">Take someone offline, or let someone send damaged pieces, and watch the others cope. Only you see this group. It ends after ten minutes without you.</p>
         <ul id="legend" class="legend" aria-label="Colour of the student who sent a piece"></ul>
         <ul id="students" class="students"></ul>
       </section>
@@ -59,7 +60,8 @@
           <h2 id="real">Now with your own files</h2>
           <p>The students above are simulated, but they run the same code as the real program. It works on one network, such as a hostel, a lab or a home.</p>
           <p><a class="button" href="https://github.com/Arpan7125/baant/releases/latest">Download Baant</a></p>
-          <p class="small">For Windows, Linux and Mac. The download has a longer name, so rename it to baant first.</p>
+          <p class="small">For Windows, Linux and Mac. The programs are not signed, so your system may warn you, and the Mac version has not been tried on a Mac.</p>
+          <p class="small">On Windows, rename the file to baant.exe and type <code>.\baant</code> in the commands. On Linux and Mac, rename it to baant, run <code>chmod +x baant</code> once, and type <code>./baant</code>.</p>
         </div>
         <ol class="steps">
           <li>
@@ -69,12 +71,12 @@
           </li>
           <li>
             <h3>Everyone else shares a folder</h3>
-            <p>Use the address that the first computer printed.</p>
+            <p>Use the address that the first computer printed, and a folder that exists.</p>
             <pre tabindex="0"><code>baant share -tracker http://192.168.1.10:7070 -dir notes -name Asha</code></pre>
           </li>
           <li>
             <h3>Search, then fetch</h3>
-            <p>You pass on what you have while the rest is still coming.</p>
+            <p>Copy the whole ID that the search shows. You pass on what you have while the rest is still coming.</p>
             <pre tabindex="0"><code>baant search -tracker http://192.168.1.10:7070 physics
 baant get -tracker http://192.168.1.10:7070 463a0f09…</code></pre>
           </li>

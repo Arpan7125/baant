@@ -45,7 +45,7 @@ function writing(text, [columns, rows]) {
   return map;
 }
 
-export async function createTable(holder, { words, still = false, onPlate, onLost }) {
+export async function createTable(holder, { words, still = false, active = () => true, onPlate, onLost }) {
   await Promise.all([document.fonts.load('700 100px "Baloo 2"'), document.fonts.load('600 40px "Baloo 2"')]).catch(() => {});
   const renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
   renderer.shadowMap.enabled = true;
@@ -195,6 +195,7 @@ export async function createTable(holder, { words, still = false, onPlate, onLos
   let now = performance.now();
   let places = WIDE;
   let shown = null; // room and file on the table
+  let latest = ''; // what was shown last, to draw only when something is different
   let grid = [8, 5];
   let cell = 0.27;
   let cut = 0; // 0 is one slab, 1 is separate pieces
@@ -332,7 +333,7 @@ export async function createTable(holder, { words, still = false, onPlate, onLos
     if (busy && seen && !document.hidden) frame = requestAnimationFrame(draw);
     else before = 0;
   };
-  const wake = () => { if (!frame && !lost) frame = requestAnimationFrame(draw); };
+  const wake = () => { if (!frame && !lost && seen) frame = requestAnimationFrame(draw); };
   const resize = new ResizeObserver(() => { if (fit()) { place(0); if (!lost) renderer.render(scene, camera); wake(); } });
   resize.observe(holder);
   const watch = new IntersectionObserver(([entry]) => { seen = entry.isIntersecting; if (seen) wake(); });
@@ -343,6 +344,7 @@ export async function createTable(holder, { words, still = false, onPlate, onLos
   const ray = new Raycaster();
   const point = new Vector2();
   const under = (event) => {
+    if (!active()) return undefined;
     const box = canvas.getBoundingClientRect();
     point.set((event.clientX - box.left) / box.width * 2 - 1, 1 - (event.clientY - box.top) / box.height * 2);
     ray.setFromCamera(point, camera);
@@ -356,6 +358,9 @@ export async function createTable(holder, { words, still = false, onPlate, onLos
   return {
     /** Shows one file of the group. New pieces fly in from whoever sent them. */
     show(state, file) {
+      const news = JSON.stringify([state.room, file, state.files[file].started, state.students.map((s) => [s.online, s.faulty, s.files.map((f) => f.have)])]);
+      if (news === latest) return;
+      latest = news;
       const all = state.files[file].pieces;
       const fresh = shown !== `${state.room} ${file}`;
       // Nobody watches: put things down without a flight, so that nothing has to catch up later.
@@ -389,7 +394,7 @@ export async function createTable(holder, { words, still = false, onPlate, onLos
         if (fresh || quick) plates[i].closed = plates[i].goal;
         const [name, about] = tags[i].children;
         name.textContent = student.name;
-        about.textContent = !student.online ? 'offline' : student.faulty ? 'sends damaged pieces' : `${have.replaceAll('.', '').length} of ${have.length}`;
+        about.textContent = !student.online ? 'offline' : student.faulty ? 'damaged' : `${have.replaceAll('.', '').length} of ${have.length}`;
         tags[i].classList.toggle('warn', student.faulty || !student.online);
       });
       pieces.instanceColor.needsUpdate = true;

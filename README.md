@@ -21,7 +21,7 @@ Open http://localhost:3000.
 
 ## Use it for real
 
-Download the program for Windows, Linux or Mac from [Releases](https://github.com/Arpan7125/baant/releases/latest), or build it with `go build ./cmd/baant`. The commands below call it `baant`: rename the download, or type its full name.
+Download the program for Windows, Linux or Mac from [Releases](https://github.com/Arpan7125/baant/releases/latest), or build it with `go build ./cmd/baant`. The commands below call it `baant`. On Windows, rename the download to `baant.exe` and type `.\baant`. On Linux and Mac, rename it to `baant`, run `chmod +x baant` once and type `./baant`. The ID for `baant get` is the whole one that the search shows.
 
 One computer keeps the list of who has what. It prints the address that the others need:
 
@@ -50,7 +50,7 @@ You can set `BAANT_TRACKER` instead of typing the address each time. The firewal
 - **Announcements are signed** (Ed25519), so nobody can change or remove somebody else's entry while the tracker runs. The tracker lists the address a message came from, not one the sender claims.
 - **File names from others** are cleaned, so that a name cannot point outside your folder, and nothing of yours is replaced.
 
-The program and the demo server are written in Go with the standard library only. The 3D table on the demo page uses [three.js](https://threejs.org) (MIT). Its source is in `internal/demo/scene`, and the built file is checked in, so Go needs no Node. To change it: `npm ci && npm run build` in that folder. The font is [Baloo 2](https://fonts.google.com/specimen/Baloo+2), under the Open Font License.
+The program and the demo server are written in Go with the standard library only. The 3D table on the demo page uses [three.js](https://threejs.org) ([MIT](internal/demo/web/three-license.txt)). Its source is in `internal/demo/scene`, and the built file is checked in, so Go needs no Node. To change it: `npm ci && npm run build` in that folder. The font is [Baloo 2](https://fonts.google.com/specimen/Baloo+2), under the Open Font License.
 
 ## Limits
 
